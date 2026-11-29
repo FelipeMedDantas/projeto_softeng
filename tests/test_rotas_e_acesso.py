@@ -57,7 +57,10 @@ def test_todas_as_rotas_protegidas_registram_guarda_no_on_load(rota: str) -> Non
     )
 
     assert pagina.on_load is not None
-    assert pagina.on_load.fn.__name__ == "verificar_sessao"
+    nome_guardia = (
+        "verificar_sessao_admin" if rota == "/admin" else "verificar_sessao"
+    )
+    assert pagina.on_load.fn.__name__ == nome_guardia
 
 
 def test_sessao_ausente_preserva_rota_candidata_no_login() -> None:

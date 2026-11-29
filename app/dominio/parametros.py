@@ -30,6 +30,7 @@ class ParametrosPrioridade:
     max_tentativas_login: int = 5
     tempo_bloqueio_min: int = 5
     iteracoes_hash_senha: int = 600000
+    exigir_motivo_rebaixamento: bool = True
 
 
 PARAMETROS_PADRAO = ParametrosPrioridade()
@@ -102,8 +103,13 @@ def validar_parametros(parametros: ParametrosPrioridade) -> None:
         if not isinstance(valor, int) or isinstance(valor, bool):
             raise ValueError(f"O parâmetro {nome_campo} deve ser um número inteiro.")
 
+    if not isinstance(parametros.exigir_motivo_rebaixamento, bool):
+        raise ValueError("exigir_motivo_rebaixamento deve ser verdadeiro ou falso.")
+
     if parametros.idade_idoso < 0 or parametros.idade_crianca < 0:
         raise ValueError("As idades de prioridade legal não podem ser negativas.")
+    if parametros.idade_idoso <= parametros.idade_crianca:
+        raise ValueError("A idade do idoso deve ser maior que a idade da criança.")
     if parametros.prioridade_legal_pontos < 0:
         raise ValueError("Os pontos de prioridade legal não podem ser negativos.")
     if parametros.intervalo_bonus_min <= 0:
@@ -114,8 +120,8 @@ def validar_parametros(parametros: ParametrosPrioridade) -> None:
         raise ValueError("O limite médio deve estar entre 1 e 10.")
     if not 1 <= parametros.limite_alta <= 10:
         raise ValueError("O limite alto deve estar entre 1 e 10.")
-    if parametros.limite_alta < parametros.limite_media:
-        raise ValueError("O limite alto não pode ser menor que o limite médio.")
+    if parametros.limite_alta <= parametros.limite_media:
+        raise ValueError("O limite alto deve ser maior que o limite médio.")
     if parametros.capacidade_fila < 1:
         raise ValueError("A capacidade da fila deve ser pelo menos 1.")
     for nome_campo in (
@@ -134,6 +140,24 @@ def alterar_parametros(
 ) -> ParametrosPrioridade:
     """Valida e salva uma atualização sem alterar o estado em caso de erro."""
 
+    armazenamento_ativo = _obter_armazenamento(armazenamento)
+
+    return armazenamento_ativo.atualizar_configuracao(
+        CHAVE_PARAMETROS,
+        PARAMETROS_PADRAO,
+        lambda parametros_atuais: preparar_atualizacao_parametros(
+            parametros_atuais,
+            **alteracoes,
+        ),
+    )
+
+
+def preparar_atualizacao_parametros(
+    parametros_atuais: ParametrosPrioridade,
+    **alteracoes: object,
+) -> ParametrosPrioridade:
+    """Produz uma configuração validada sem persistir nem alterar o valor atual."""
+
     nomes_permitidos = {campo.name for campo in fields(ParametrosPrioridade)}
     nomes_desconhecidos = set(alteracoes) - nomes_permitidos
     if nomes_desconhecidos:
@@ -147,20 +171,9 @@ def alterar_parametros(
         except ValueError:
             raise ValueError("O modo de gravidade deve ser maior, soma ou media.") from None
 
-    armazenamento_ativo = _obter_armazenamento(armazenamento)
-
-    def validar_e_atualizar(
-        parametros_atuais: ParametrosPrioridade,
-    ) -> ParametrosPrioridade:
-        parametros_atualizados = replace(parametros_atuais, **valores)
-        validar_parametros(parametros_atualizados)
-        return parametros_atualizados
-
-    return armazenamento_ativo.atualizar_configuracao(
-        CHAVE_PARAMETROS,
-        PARAMETROS_PADRAO,
-        validar_e_atualizar,
-    )
+    parametros_atualizados = replace(parametros_atuais, **valores)
+    validar_parametros(parametros_atualizados)
+    return parametros_atualizados
 
 
 def restaurar_parametros(

@@ -1,13 +1,20 @@
 """Repositório único em memória para dados compartilhados entre sessões."""
 
 from copy import deepcopy
+from dataclasses import fields
 from datetime import datetime, timedelta
 import re
 from threading import RLock
 from typing import Callable, TypeVar, cast
 from uuid import uuid4
 
-from app.dominio.modelos import RegistroAuditoria, SessaoAutenticada, TentativaLogin
+from app.dominio.modelos import (
+    RegistroAuditoria,
+    SessaoAutenticada,
+    Sintoma,
+    TentativaLogin,
+    normalizar_nome_sintoma,
+)
 
 
 T = TypeVar("T")
@@ -106,6 +113,295 @@ class RepositorioMemoria:
         with self._lock:
             registros = self._colecoes.get(colecao, {})
             return registros.pop(identificador, None) is not None
+
+    def listar_sintomas(self, *, apenas_ativos: bool = False) -> list[Sintoma]:
+        """Lista sintomas sem expor referências mutáveis do repositório."""
+
+        with self._lock:
+            sintomas = [
+                registro
+                for registro in self._colecoes.get("sintomas", {}).values()
+                if isinstance(registro, Sintoma)
+                and (not apenas_ativos or registro.ativo)
+            ]
+            return cast(list[Sintoma], deepcopy(sintomas))
+
+    def obter_sintoma(self, identificador: str) -> Sintoma | None:
+        """Obtém uma cópia do sintoma pelo identificador."""
+
+        with self._lock:
+            sintoma = self._colecoes.get("sintomas", {}).get(identificador)
+            return deepcopy(sintoma) if isinstance(sintoma, Sintoma) else None
+
+    @staticmethod
+    def _validar_nome_sintoma_unico(
+        registros: dict[str, object],
+        sintoma: Sintoma,
+        ignorar_identificador: str | None = None,
+    ) -> None:
+        nome_normalizado = normalizar_nome_sintoma(sintoma.nome)
+        for identificador, registro in registros.items():
+            if identificador == ignorar_identificador or not isinstance(registro, Sintoma):
+                continue
+            if normalizar_nome_sintoma(registro.nome) == nome_normalizado:
+                raise ValueError("Já existe um sintoma com esse nome.")
+
+    def criar_sintoma(self, sintoma: Sintoma) -> Sintoma:
+        """Cria um sintoma e valida id/nome único sob o mesmo lock."""
+
+        if not isinstance(sintoma, Sintoma) or not sintoma.id:
+            raise ValueError("O sintoma precisa de um identificador válido.")
+
+        with self._lock:
+            registros = self._colecoes.setdefault("sintomas", {})
+            if sintoma.id in registros:
+                raise ValueError(f"Já existe um sintoma com o identificador {sintoma.id}.")
+            self._validar_nome_sintoma_unico(registros, sintoma)
+            registros[sintoma.id] = deepcopy(sintoma)
+            return cast(Sintoma, deepcopy(registros[sintoma.id]))
+
+    def atualizar_sintoma(self, sintoma: Sintoma) -> Sintoma:
+        """Atualiza um sintoma existente e preserva sua identidade."""
+
+        if not isinstance(sintoma, Sintoma) or not sintoma.id:
+            raise ValueError("O sintoma precisa de um identificador válido.")
+
+        with self._lock:
+            registros = self._colecoes.get("sintomas", {})
+            if not isinstance(registros.get(sintoma.id), Sintoma):
+                raise ValueError("O sintoma informado não existe.")
+            self._validar_nome_sintoma_unico(
+                registros,
+                sintoma,
+                ignorar_identificador=sintoma.id,
+            )
+            registros[sintoma.id] = deepcopy(sintoma)
+            return cast(Sintoma, deepcopy(registros[sintoma.id]))
+
+    def alterar_status_sintoma(self, identificador: str, ativo: bool) -> Sintoma:
+        """Ativa ou desativa um sintoma sem remover referências históricas."""
+
+        if not isinstance(ativo, bool):
+            raise ValueError("O estado do sintoma deve ser ativo ou inativo.")
+
+        with self._lock:
+            sintoma = self._colecoes.get("sintomas", {}).get(identificador)
+            if not isinstance(sintoma, Sintoma):
+                raise ValueError("O sintoma informado não existe.")
+            atualizado = deepcopy(sintoma)
+            atualizado.ativo = ativo
+            return self.atualizar_sintoma(atualizado)
+
+    @staticmethod
+    def _texto_auditoria(valor: object) -> str:
+        if valor is None:
+            return ""
+        valor_enumerado = getattr(valor, "value", valor)
+        if isinstance(valor_enumerado, bool):
+            return "true" if valor_enumerado else "false"
+        return str(valor_enumerado)
+
+    def _registrar_evento_operacao(
+        self,
+        *,
+        usuario_id: str,
+        acao: str,
+        entidade: str,
+        entidade_id: str,
+        detalhes: dict[str, str],
+        agora: datetime,
+    ) -> RegistroAuditoria:
+        """Registra uma mutação permitida usando detalhes previamente filtrados."""
+
+        campos_sintoma = {"nome", "gravidade", "descricao", "ativo"}
+        if entidade == "Sintoma":
+            campos_permitidos = campos_sintoma
+            acoes_permitidas = {
+                "sintoma_criado",
+                "sintoma_atualizado",
+                "sintoma_status_alterado",
+            }
+        elif entidade == "Parametros":
+            from app.dominio.parametros import ParametrosPrioridade
+
+            campos_permitidos = {campo.name for campo in fields(ParametrosPrioridade)}
+            acoes_permitidas = {"parametros_atualizados", "parametros_restaurados"}
+        else:
+            raise ValueError("A entidade da auditoria não é permitida.")
+
+        if (
+            not isinstance(usuario_id, str)
+            or not usuario_id
+            or acao not in acoes_permitidas
+            or not entidade_id
+            or not set(detalhes).issubset(campos_permitidos)
+            or not all(isinstance(valor, str) for valor in detalhes.values())
+        ):
+            raise ValueError("Os detalhes da auditoria não são válidos.")
+
+        registro = RegistroAuditoria(
+            id=f"auditoria-{uuid4().hex}",
+            usuario_id=usuario_id,
+            acao=acao,
+            entidade=entidade,
+            entidade_id=entidade_id,
+            criado_em=agora,
+            detalhes=deepcopy(detalhes),
+        )
+        self._colecoes.setdefault("auditoria", {})[registro.id] = deepcopy(registro)
+        return deepcopy(registro)
+
+    def criar_sintoma_auditado(
+        self,
+        sintoma: Sintoma,
+        *,
+        usuario_id: str,
+        agora: datetime,
+    ) -> Sintoma:
+        """Cria e audita um sintoma atomicamente sob o lock compartilhado."""
+
+        with self._lock:
+            criado = self.criar_sintoma(sintoma)
+            detalhes = {
+                "nome": self._texto_auditoria(criado.nome),
+                "gravidade": self._texto_auditoria(criado.gravidade),
+                "descricao": self._texto_auditoria(criado.descricao),
+                "ativo": self._texto_auditoria(criado.ativo),
+            }
+            try:
+                self._registrar_evento_operacao(
+                    usuario_id=usuario_id,
+                    acao="sintoma_criado",
+                    entidade="Sintoma",
+                    entidade_id=criado.id,
+                    detalhes=detalhes,
+                    agora=agora,
+                )
+            except Exception:
+                self._colecoes["sintomas"].pop(criado.id, None)
+                raise
+            return criado
+
+    def atualizar_sintoma_auditado(
+        self,
+        sintoma: Sintoma,
+        *,
+        usuario_id: str,
+        agora: datetime,
+    ) -> Sintoma:
+        """Atualiza e audita somente os campos alterados de um sintoma."""
+
+        with self._lock:
+            anterior = self._colecoes.get("sintomas", {}).get(sintoma.id)
+            if not isinstance(anterior, Sintoma):
+                raise ValueError("O sintoma informado não existe.")
+            anterior = deepcopy(anterior)
+            detalhes = {
+                campo: self._texto_auditoria(getattr(sintoma, campo))
+                for campo in ("nome", "gravidade", "descricao", "ativo")
+                if getattr(anterior, campo) != getattr(sintoma, campo)
+            }
+            if not detalhes:
+                return anterior
+
+            atualizado = self.atualizar_sintoma(sintoma)
+            try:
+                self._registrar_evento_operacao(
+                    usuario_id=usuario_id,
+                    acao="sintoma_atualizado",
+                    entidade="Sintoma",
+                    entidade_id=atualizado.id,
+                    detalhes=detalhes,
+                    agora=agora,
+                )
+            except Exception:
+                self._colecoes["sintomas"][anterior.id] = deepcopy(anterior)
+                raise
+            return atualizado
+
+    def alterar_status_sintoma_auditado(
+        self,
+        identificador: str,
+        ativo: bool,
+        *,
+        usuario_id: str,
+        agora: datetime,
+    ) -> Sintoma:
+        """Altera e audita o estado ativo sem remover o sintoma."""
+
+        if not isinstance(ativo, bool):
+            raise ValueError("O estado do sintoma deve ser ativo ou inativo.")
+
+        with self._lock:
+            anterior = self._colecoes.get("sintomas", {}).get(identificador)
+            if not isinstance(anterior, Sintoma):
+                raise ValueError("O sintoma informado não existe.")
+            anterior = deepcopy(anterior)
+            if anterior.ativo is ativo:
+                return anterior
+
+            atualizado = self.alterar_status_sintoma(identificador, ativo)
+            try:
+                self._registrar_evento_operacao(
+                    usuario_id=usuario_id,
+                    acao="sintoma_status_alterado",
+                    entidade="Sintoma",
+                    entidade_id=identificador,
+                    detalhes={"ativo": self._texto_auditoria(ativo)},
+                    agora=agora,
+                )
+            except Exception:
+                self._colecoes["sintomas"][identificador] = deepcopy(anterior)
+                raise
+            return atualizado
+
+    def salvar_parametros_auditados(
+        self,
+        parametros: object,
+        *,
+        usuario_id: str,
+        agora: datetime,
+        restaurando: bool = False,
+    ) -> object:
+        """Persiste parâmetros e audita os valores alterados como uma operação."""
+
+        from app.dominio.parametros import (
+            CHAVE_PARAMETROS,
+            PARAMETROS_PADRAO,
+            ParametrosPrioridade,
+        )
+
+        if not isinstance(parametros, ParametrosPrioridade):
+            raise ValueError("A configuração de parâmetros não é válida.")
+
+        with self._lock:
+            havia_valor = CHAVE_PARAMETROS in self._configuracoes
+            anterior = deepcopy(self._configuracoes.get(CHAVE_PARAMETROS, PARAMETROS_PADRAO))
+            detalhes = {
+                campo.name: self._texto_auditoria(getattr(parametros, campo.name))
+                for campo in fields(ParametrosPrioridade)
+                if getattr(anterior, campo.name) != getattr(parametros, campo.name)
+            }
+            if not detalhes:
+                return deepcopy(anterior)
+
+            self._configuracoes[CHAVE_PARAMETROS] = deepcopy(parametros)
+            try:
+                self._registrar_evento_operacao(
+                    usuario_id=usuario_id,
+                    acao="parametros_restaurados" if restaurando else "parametros_atualizados",
+                    entidade="Parametros",
+                    entidade_id=CHAVE_PARAMETROS,
+                    detalhes=detalhes,
+                    agora=agora,
+                )
+            except Exception:
+                if havia_valor:
+                    self._configuracoes[CHAVE_PARAMETROS] = anterior
+                else:
+                    self._configuracoes.pop(CHAVE_PARAMETROS, None)
+                raise
+            return deepcopy(parametros)
 
     def obter_tentativa_login(
         self,

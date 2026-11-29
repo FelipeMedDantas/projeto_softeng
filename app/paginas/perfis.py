@@ -3,6 +3,8 @@
 import reflex as rx
 
 from app.componentes.layout import layout_base
+from app.paginas.admin import admin
+from app.paginas.admin import admin
 
 
 def _pagina_protegida(titulo: str, descricao: str) -> rx.Component:
@@ -29,10 +31,6 @@ def paciente() -> rx.Component:
     return _pagina_protegida("Meu atendimento", "Área do paciente.")
 
 
-def administracao() -> rx.Component:
-    return _pagina_protegida("Administração", "Área administrativa do sistema.")
-
-
 def perfil() -> rx.Component:
     return _pagina_protegida("Meu perfil", "Informações do perfil autenticado.")
 
@@ -56,7 +54,6 @@ def _pagina_erro(titulo: str, descricao: str) -> rx.Component:
         rx.vstack(
             rx.heading(titulo, color="#183b32", size="6"),
             rx.text(descricao, color="#42574f"),
-            rx.link("Voltar ao início", href="/", color="#183b32"),
             align_items="start",
             spacing="3",
             width="100%",
@@ -72,6 +69,6 @@ PAGINAS_PROTEGIDAS = {
     "/recepcao": (recepcao, "Recepção"),
     "/medico": (medico, "Atendimentos"),
     "/paciente": (paciente, "Meu atendimento"),
-    "/admin": (administracao, "Administração"),
+    "/admin": (admin, "Administração"),
     "/perfil": (perfil, "Meu perfil"),
 }

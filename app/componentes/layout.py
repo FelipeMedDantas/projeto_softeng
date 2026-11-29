@@ -10,7 +10,7 @@ from app.dominio.autorizacao import ROTAS_INICIAIS, rotas_autorizadas
 from app.dominio.modelos import PerfilUsuario
 from app.dados.repositorio import obter_repositorio
 from app.paginas.endpoints_autenticacao import NOME_COOKIE_SESSAO
-from app.servicos.autenticacao import validar_sessao
+from app.servicos.autenticacao import ResultadoAutenticacao, validar_sessao
 from rxconfig import config
 
 
@@ -115,8 +115,9 @@ class EstadoLayout(rx.State):
     def links_navegacao(self) -> list[dict[str, str]]:
         return links_navegacao_perfil(self.perfil_exibicao)
 
-    @rx.event
-    def verificar_sessao(self) -> rx.event.EventSpec | None:
+    def _validar_sessao_da_rota(
+        self,
+    ) -> tuple[ResultadoAutenticacao | None, rx.event.EventSpec | None]:
         self._perfil_exibicao = ""
         self._rota_verificada = ""
         rota = self.router.url.path.rstrip("/") or "/"
@@ -138,14 +139,19 @@ class EstadoLayout(rx.State):
             resultado.mensagem,
         )
         if destino is not None:
-            return rx.redirect(destino)
+            return None, rx.redirect(destino)
 
         if resultado.perfil is None:
-            return rx.redirect("/login")
+            return None, rx.redirect("/login")
 
         self._perfil_exibicao = resultado.perfil.value
         self._rota_verificada = rota
-        return None
+        return resultado, None
+
+    @rx.event
+    def verificar_sessao(self) -> rx.event.EventSpec | None:
+        _, redirecionamento = self._validar_sessao_da_rota()
+        return redirecionamento
 
 
 def layout_base(
@@ -208,6 +214,10 @@ def layout_base(
                     "Sair",
                     type="button",
                     variant="outline",
+                    color="#111827",
+                    border="1px solid #111827",
+                    background_color="#FFFFFF",
+                    _focus={"outline": "2px solid #166534", "outline_offset": "2px"},
                     on_click=rx.call_script(_SCRIPT_LOGOUT),
                 ),
                 rx.fragment(),

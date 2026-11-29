@@ -52,6 +52,12 @@ A rota `/` encaminha visitantes para `/login` e usuários autenticados para a ro
 
 `/paciente` e sua política de acesso estão preparadas, mas esta versão não oferece credenciais, identificação nem criação de sessão para pacientes. O menu exibe somente links permitidos ao perfil confirmado pelo servidor; a autorização também é verificada nas rotas e operações protegidas.
 
+## Gestão administrativa
+
+`/admin` é restrita ao perfil Administração. A área Catálogo de Sintomas permite cadastrar e editar nome, gravidade de 1 a 10 e descrição opcional, além de ativar/desativar registros sem removê-los do histórico. Recepção e médico consultam apenas sintomas ativos.
+
+A área Parâmetros de Priorização permite salvar ou restaurar os valores atuais. Os padrões são: modo `maior` (também aceita `soma` e `media`), idade idoso 60, idade criança 12, pontos legais 1, intervalo do bônus 30 minutos, teto do bônus 7, limite alto 8, limite médio 5, capacidade da fila 30, exigir motivo de rebaixamento ativado, sessão 30 minutos, máximo de 5 tentativas, bloqueio de 5 minutos e custo do hash 600000 iterações. Somente Administração pode alterar/restaurar parâmetros; as mutações são auditadas no repositório em memória.
+
 ## Testes
 
 Com o ambiente virtual ativado:

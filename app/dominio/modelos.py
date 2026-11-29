@@ -5,6 +5,21 @@ from datetime import date, datetime
 from enum import Enum
 
 
+def _aparar_nome_sintoma(nome: str) -> str:
+    if not isinstance(nome, str):
+        raise ValueError("Informe o nome do sintoma.")
+    nome_aparado = " ".join(nome.split())
+    if not nome_aparado:
+        raise ValueError("Informe o nome do sintoma.")
+    return nome_aparado
+
+
+def normalizar_nome_sintoma(nome: str) -> str:
+    """Cria uma chave canônica para comparar nomes de sintomas."""
+
+    return _aparar_nome_sintoma(nome).casefold()
+
+
 class PerfilUsuario(str, Enum):
     """Perfis reconhecidos pelo sistema."""
 
@@ -77,6 +92,21 @@ class Sintoma:
     id: str
     nome: str
     gravidade: int
+    descricao: str | None = None
+    ativo: bool = True
+
+    def __post_init__(self) -> None:
+        self.nome = _aparar_nome_sintoma(self.nome)
+        if (
+            not isinstance(self.gravidade, int)
+            or isinstance(self.gravidade, bool)
+            or not 1 <= self.gravidade <= 10
+        ):
+            raise ValueError("A gravidade do sintoma deve ser um inteiro entre 1 e 10.")
+        if self.descricao is not None and not isinstance(self.descricao, str):
+            raise ValueError("A descrição do sintoma deve ser textual.")
+        if not isinstance(self.ativo, bool):
+            raise ValueError("O estado do sintoma deve ser ativo ou inativo.")
 
 
 @dataclass
