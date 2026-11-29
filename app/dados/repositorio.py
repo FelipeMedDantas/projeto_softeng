@@ -8,7 +8,9 @@ from threading import RLock
 from typing import Callable, TypeVar, cast
 from uuid import uuid4
 
+from app.dominio.cpf import sanitizar_cpf, validar_cpf
 from app.dominio.modelos import (
+    Paciente,
     RegistroAuditoria,
     SessaoAutenticada,
     Sintoma,
@@ -84,6 +86,186 @@ class RepositorioMemoria:
             )
             registros[identificador] = deepcopy(registro)
             return cast(T, deepcopy(registros[identificador]))
+
+    def listar_pacientes(self) -> list[Paciente]:
+        """Lista cópias dos pacientes armazenados."""
+
+        with self._lock:
+            pacientes = [
+                registro
+                for registro in self._colecoes.get("pacientes", {}).values()
+                if isinstance(registro, Paciente)
+            ]
+            return cast(list[Paciente], deepcopy(pacientes))
+
+    def obter_paciente(self, identificador: str) -> Paciente | None:
+        """Obtém uma cópia do paciente pelo identificador interno."""
+
+        with self._lock:
+            paciente = self._colecoes.get("pacientes", {}).get(identificador)
+            return deepcopy(paciente) if isinstance(paciente, Paciente) else None
+
+    def obter_paciente_por_cpf(self, cpf: str) -> Paciente | None:
+        """Obtém um paciente pelo CPF válido, com ou sem máscara."""
+
+        if not validar_cpf(cpf):
+            return None
+        cpf_sanitizado = sanitizar_cpf(cpf)
+        with self._lock:
+            for registro in self._colecoes.get("pacientes", {}).values():
+                if isinstance(registro, Paciente) and registro.cpf == cpf_sanitizado:
+                    return deepcopy(registro)
+        return None
+
+    def buscar_pacientes_por_nome(self, trecho: str) -> list[Paciente]:
+        """Busca pacientes por trecho do nome sem distinguir caixa."""
+
+        if not isinstance(trecho, str):
+            return []
+        consulta = " ".join(trecho.split()).casefold()
+        with self._lock:
+            pacientes = [
+                registro
+                for registro in self._colecoes.get("pacientes", {}).values()
+                if isinstance(registro, Paciente)
+                and consulta in " ".join(registro.nome.split()).casefold()
+            ]
+            return cast(list[Paciente], deepcopy(pacientes))
+
+    @staticmethod
+    def _validar_cpf_paciente_unico(
+        registros: dict[str, object],
+        paciente: Paciente,
+        *,
+        ignorar_identificador: str | None = None,
+    ) -> None:
+        for identificador, registro in registros.items():
+            if identificador == ignorar_identificador or not isinstance(registro, Paciente):
+                continue
+            if registro.cpf == paciente.cpf:
+                raise ValueError("Já existe paciente cadastrado com esse CPF.")
+
+    def criar_paciente(self, paciente: Paciente) -> Paciente:
+        """Cria paciente com CPF válido e único sob o lock compartilhado."""
+
+        if not isinstance(paciente, Paciente) or not paciente.id:
+            raise ValueError("O paciente precisa de um identificador válido.")
+        if not validar_cpf(paciente.cpf):
+            raise ValueError("Informe um CPF válido para o paciente.")
+
+        novo = deepcopy(paciente)
+        novo.cpf = sanitizar_cpf(novo.cpf)
+        with self._lock:
+            registros = self._colecoes.setdefault("pacientes", {})
+            if novo.id in registros:
+                raise ValueError(f"Já existe um paciente com o identificador {novo.id}.")
+            self._validar_cpf_paciente_unico(registros, novo)
+            registros[novo.id] = deepcopy(novo)
+            return deepcopy(novo)
+
+    def atualizar_paciente(self, paciente: Paciente) -> Paciente:
+        """Atualiza dados preservando CPF e número atribuídos ao paciente."""
+
+        if not isinstance(paciente, Paciente) or not paciente.id:
+            raise ValueError("O paciente precisa de um identificador válido.")
+
+        with self._lock:
+            registros = self._colecoes.get("pacientes", {})
+            anterior = registros.get(paciente.id)
+            if not isinstance(anterior, Paciente):
+                raise ValueError("O paciente informado não existe.")
+
+            atualizado = deepcopy(paciente)
+            atualizado.cpf = anterior.cpf
+            atualizado.numero_paciente = anterior.numero_paciente
+            self._validar_cpf_paciente_unico(
+                registros,
+                atualizado,
+                ignorar_identificador=paciente.id,
+            )
+            registros[paciente.id] = deepcopy(atualizado)
+            return deepcopy(atualizado)
+
+    def criar_paciente_auditado(
+        self,
+        paciente: Paciente,
+        *,
+        usuario_id: str,
+        agora: datetime,
+    ) -> Paciente:
+        """Cria e audita um paciente atomicamente, sem gravar valores pessoais."""
+
+        with self._lock:
+            criado = self.criar_paciente(paciente)
+            detalhes = {
+                campo: "informado"
+                for campo in (
+                    "nome",
+                    "data_nascimento",
+                    "telefone",
+                    "gestante",
+                    "pcd",
+                    "lactante_ou_colo",
+                )
+            }
+            try:
+                self._registrar_evento_operacao(
+                    usuario_id=usuario_id,
+                    acao="paciente_criado",
+                    entidade="Paciente",
+                    entidade_id=criado.id,
+                    detalhes=detalhes,
+                    agora=agora,
+                )
+            except Exception:
+                self._colecoes["pacientes"].pop(criado.id, None)
+                raise
+            return criado
+
+    def atualizar_paciente_auditado(
+        self,
+        paciente: Paciente,
+        *,
+        usuario_id: str,
+        agora: datetime,
+    ) -> Paciente:
+        """Atualiza e audita somente os nomes dos campos alterados."""
+
+        with self._lock:
+            anterior = self._colecoes.get("pacientes", {}).get(paciente.id)
+            if not isinstance(anterior, Paciente):
+                raise ValueError("O paciente informado não existe.")
+            anterior = deepcopy(anterior)
+            campos = (
+                "nome",
+                "data_nascimento",
+                "telefone",
+                "gestante",
+                "pcd",
+                "lactante_ou_colo",
+            )
+            detalhes = {
+                campo: "alterado"
+                for campo in campos
+                if getattr(anterior, campo) != getattr(paciente, campo)
+            }
+            if not detalhes:
+                return anterior
+
+            atualizado = self.atualizar_paciente(paciente)
+            try:
+                self._registrar_evento_operacao(
+                    usuario_id=usuario_id,
+                    acao="paciente_atualizado",
+                    entidade="Paciente",
+                    entidade_id=atualizado.id,
+                    detalhes=detalhes,
+                    agora=agora,
+                )
+            except Exception:
+                self._colecoes["pacientes"][anterior.id] = deepcopy(anterior)
+                raise
+            return atualizado
 
     @staticmethod
     def _validar_email_unico(
@@ -226,6 +408,16 @@ class RepositorioMemoria:
 
             campos_permitidos = {campo.name for campo in fields(ParametrosPrioridade)}
             acoes_permitidas = {"parametros_atualizados", "parametros_restaurados"}
+        elif entidade == "Paciente":
+            campos_permitidos = {
+                "nome",
+                "data_nascimento",
+                "telefone",
+                "gestante",
+                "pcd",
+                "lactante_ou_colo",
+            }
+            acoes_permitidas = {"paciente_criado", "paciente_atualizado"}
         else:
             raise ValueError("A entidade da auditoria não é permitida.")
 

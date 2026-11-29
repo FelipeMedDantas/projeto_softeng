@@ -8,6 +8,7 @@ from app.paginas.inicio import index
 from app.paginas.endpoints_autenticacao import proteger_paginas, rotas_autenticacao
 from app.paginas.login import EstadoLogin, login
 from app.paginas.admin import EstadoAdmin
+from app.paginas.recepcao import EstadoRecepcao
 from app.paginas.perfis import (
 	PAGINAS_PROTEGIDAS,
 	acesso_negado,
@@ -38,7 +39,11 @@ for rota, (pagina, titulo) in PAGINAS_PROTEGIDAS.items():
 	on_load = (
 		EstadoAdmin.verificar_sessao_admin
 		if rota == "/admin"
-		else EstadoLayout.verificar_sessao
+		else (
+			EstadoRecepcao.verificar_sessao_recepcao
+			if rota == "/recepcao"
+			else EstadoLayout.verificar_sessao
+		)
 	)
 	app.add_page(
 		pagina,

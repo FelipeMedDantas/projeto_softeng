@@ -11,6 +11,11 @@ input[name="senha"]::placeholder {
   opacity: 1 !important;
 }
 
+input[name="consulta"]::placeholder {
+  color: #6B7280 !important;
+  opacity: 1 !important;
+}
+
 input[name="email"]:focus-visible,
 input[name="senha"]:focus-visible {
   outline: 2px solid #276749 !important;

@@ -74,14 +74,23 @@ def carregar_seed(repositorio: "RepositorioMemoria | None" = None) -> None:
         if repositorio.obter("sintomas", sintoma.id) is None:
             repositorio.criar("sintomas", sintoma)
 
-    for indice in range(6):
+    dados_pacientes = (
+        (date(1960, 1, 1), False),
+        (date(1990, 3, 10), True),
+        (date(2018, 4, 12), False),
+        (date(1992, 6, 15), False),
+        (date(1984, 8, 20), False),
+        (date(1978, 10, 25), False),
+    )
+    for indice, (data_nascimento, gestante) in enumerate(dados_pacientes):
         base_cpf = f"90000000{indice + 1}"
         paciente = Paciente(
             id=f"paciente-{indice + 1:02d}",
             nome=f"Paciente Fictício {indice + 1}",
             cpf=_gerar_cpf_ficticio(base_cpf),
             numero_paciente=f"PAC-{indice + 1:04d}",
-            data_nascimento=date(1980 + indice, 1, indice + 1),
+            data_nascimento=data_nascimento,
+            gestante=gestante,
         )
         if repositorio.obter("pacientes", paciente.id) is None:
-            repositorio.criar("pacientes", paciente)
+            repositorio.criar_paciente(paciente)

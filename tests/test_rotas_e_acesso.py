@@ -57,9 +57,10 @@ def test_todas_as_rotas_protegidas_registram_guarda_no_on_load(rota: str) -> Non
     )
 
     assert pagina.on_load is not None
-    nome_guardia = (
-        "verificar_sessao_admin" if rota == "/admin" else "verificar_sessao"
-    )
+    nome_guardia = {
+        "/admin": "verificar_sessao_admin",
+        "/recepcao": "verificar_sessao_recepcao",
+    }.get(rota, "verificar_sessao")
     assert pagina.on_load.fn.__name__ == nome_guardia
 
 

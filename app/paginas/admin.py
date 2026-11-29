@@ -8,6 +8,7 @@ from app.componentes.layout import layout_base
 from app.componentes.mensagens import mensagem
 from app.dominio.modelos import PerfilUsuario, Sintoma, Usuario
 from app.dominio.parametros import ParametrosPrioridade
+from app.paginas.recepcao import EstadoPacientes, gestao_pacientes
 from app.servicos.autenticacao import ResultadoAutenticacao
 from app.servicos.parametros_servico import (
     atualizar_parametros_servico,
@@ -20,7 +21,6 @@ from app.servicos.sintomas import (
     editar_sintoma,
     listar_sintomas,
 )
-from app.componentes.layout import EstadoLayout
 
 
 _CAMPOS_NUMERICOS = (
@@ -54,7 +54,7 @@ _ROTULOS_PARAMETROS = {
 }
 
 
-class EstadoAdmin(EstadoLayout):
+class EstadoAdmin(EstadoPacientes):
     """Coordena a tela admin guardando no estado apenas dados serializáveis."""
 
     sintomas: list[dict[str, str]] = []
@@ -143,6 +143,7 @@ class EstadoAdmin(EstadoLayout):
             for sintoma in listar_sintomas(usuario)
         ]
         self._preencher_parametros(ler_parametros_servico())
+        self._carregar_pacientes(usuario)
 
     @rx.event
     def verificar_sessao_admin(self) -> rx.event.EventSpec | None:
@@ -587,6 +588,8 @@ def admin() -> rx.Component:
                 spacing="3",
                 width="100%",
             ),
+            rx.box(width="100%", border_bottom="1px solid #9CA3AF"),
+            gestao_pacientes(EstadoAdmin),
             align_items="stretch",
             spacing="5",
             width="100%",

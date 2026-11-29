@@ -83,6 +83,9 @@ class Paciente:
     numero_paciente: str
     data_nascimento: date
     gestante: bool = False
+    telefone: str = ""
+    pcd: bool = False
+    lactante_ou_colo: bool = False
 
 
 @dataclass

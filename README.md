@@ -58,6 +58,16 @@ A rota `/` encaminha visitantes para `/login` e usuários autenticados para a ro
 
 A área Parâmetros de Priorização permite salvar ou restaurar os valores atuais. Os padrões são: modo `maior` (também aceita `soma` e `media`), idade idoso 60, idade criança 12, pontos legais 1, intervalo do bônus 30 minutos, teto do bônus 7, limite alto 8, limite médio 5, capacidade da fila 30, exigir motivo de rebaixamento ativado, sessão 30 minutos, máximo de 5 tentativas, bloqueio de 5 minutos e custo do hash 600000 iterações. Somente Administração pode alterar/restaurar parâmetros; as mutações são auditadas no repositório em memória.
 
+## Cadastro de pacientes
+
+`/recepcao` permite à equipe de recepção cadastrar, buscar e editar pacientes. Administração tem a mesma área em `/admin`; isso não concede acesso administrativo à rota `/recepcao`. Médicos podem consultar pacientes pelo serviço, mas não podem cadastrar nem editar.
+
+O formulário coleta nome, CPF, data de nascimento, telefone e as condições gestante, pessoa com deficiência (PcD) e lactante ou com criança de colo. CPF aceita a máscara usual ou somente dígitos, é validado matematicamente, armazenado com onze dígitos e não pode ser duplicado. Na edição, CPF e número do paciente permanecem inalterados. A busca aceita trecho do nome sem distinguir maiúsculas/minúsculas, CPF com ou sem pontuação e identificador do paciente.
+
+A idade é calculada na data atual; a classificação de idoso usa o parâmetro `idade_idoso` (padrão 60 anos) e a de criança usa `idade_crianca` (padrão 12 anos). As condições gestante, PcD e lactante/com criança de colo são apresentadas como prioridades legais. Esses dados não calculam pontuação nem abrem atendimentos ou filas.
+
+O seed mantém seis pacientes fictícios: exemplos de idoso, gestante, criança e adulto sem prioridade, além de dois registros adicionais. Os CPFs são matematicamente válidos para desenvolvimento local; não há consulta a uma base oficial para confirmar se foram atribuídos. Cadastros e auditorias são voláteis, permanecem somente em memória e são reiniciados quando o processo termina. Não use dados pessoais reais.
+
 ## Testes
 
 Com o ambiente virtual ativado:
