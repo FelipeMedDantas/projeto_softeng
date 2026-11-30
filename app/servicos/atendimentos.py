@@ -5,7 +5,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from app.dados.repositorio import RepositorioMemoria, obter_repositorio
+from app.dados.repositorio import RepositorioMemoria, obter_repositorio, normalizar_codigo_atendimento
+from app.dominio.cpf import sanitizar_cpf, validar_cpf
 from app.dominio.modelos import (
     Atendimento,
     Paciente,
@@ -282,3 +283,104 @@ def cancelar_atendimento(
         usuario_id=usuario_atual.id,
         agora=instante,
     )
+
+
+MENSAGEM_NAO_ENCONTRADO = "Atendimento não encontrado para os dados informados."
+
+
+def consultar_status_paciente(
+    cpf: str,
+    codigo_atendimento: str,
+    agora: datetime | None = None,
+    repositorio: RepositorioMemoria | None = None,
+) -> dict[str, object]:
+    """Consulta publicamente somente o atendimento vinculado ao CPF informado."""
+
+    repositorio = _obter_repositorio(repositorio)
+    instante = _agora_utc(agora)
+
+    if not isinstance(cpf, str) or not validar_cpf(cpf):
+        repositorio.registrar_consulta_paciente(
+            atendimento_id=None,
+            realizada=False,
+            agora=instante,
+        )
+        return {"erro": MENSAGEM_NAO_ENCONTRADO, "resultado": None}
+
+    codigo = normalizar_codigo_atendimento(codigo_atendimento)
+    if not codigo:
+        repositorio.registrar_consulta_paciente(
+            atendimento_id=None,
+            realizada=False,
+            agora=instante,
+        )
+        return {"erro": MENSAGEM_NAO_ENCONTRADO, "resultado": None}
+
+    atendimento = repositorio.obter_atendimento_por_codigo(codigo)
+    if atendimento is None:
+        repositorio.registrar_consulta_paciente(
+            atendimento_id=None,
+            realizada=False,
+            agora=instante,
+        )
+        return {"erro": MENSAGEM_NAO_ENCONTRADO, "resultado": None}
+
+    paciente = repositorio.obter_paciente(atendimento.paciente_id)
+    if paciente is None or paciente.cpf != sanitizar_cpf(cpf):
+        repositorio.registrar_consulta_paciente(
+            atendimento_id=None,
+            realizada=False,
+            agora=instante,
+        )
+        return {"erro": MENSAGEM_NAO_ENCONTRADO, "resultado": None}
+
+    repositorio.registrar_consulta_paciente(
+        atendimento_id=None,
+        realizada=True,
+        agora=instante,
+    )
+
+    status = atendimento.status.value.upper()
+    resultado: dict[str, object] = {
+        "erro": None,
+        "atendimento": atendimento,
+        "status": status,
+        "orientacao": "",
+    }
+
+    if atendimento.status is StatusAtendimento.EM_ATENDIMENTO:
+        resultado["orientacao"] = "O atendimento está em andamento."
+        return resultado
+    if atendimento.status is StatusAtendimento.CONCLUIDO:
+        resultado["orientacao"] = "O atendimento foi concluído."
+        return resultado
+    if atendimento.status is StatusAtendimento.CANCELADO:
+        resultado["orientacao"] = "O atendimento foi cancelado."
+        return resultado
+
+    fila = listar_fila_ordenada(agora=instante, repositorio=repositorio)
+    item_consultado = next(
+        (item for item in fila if item.atendimento.id == atendimento.id),
+        None,
+    )
+    if item_consultado is None:
+        return {
+            "erro": MENSAGEM_NAO_ENCONTRADO,
+            "resultado": None,
+        }
+
+    posicao = item_consultado.posicao
+    posicoes_a_frente = max(0, posicao - 1)
+    resultado.update(
+        {
+            "posicao": posicao,
+            "posicao_ordinal": f"{posicao}º",
+            "tempo_aguardado": item_consultado.minutos_espera,
+            "tempo_estimado": posicoes_a_frente * 15,
+            "criterios_legais": item_consultado.criterios_legais,
+            "classificacao_risco": item_consultado.classificacao_risco,
+            "pontuacao_total": item_consultado.pontuacao_total,
+            "orientacao": "Aguarde a chamada do atendimento.",
+        }
+    )
+    return resultado

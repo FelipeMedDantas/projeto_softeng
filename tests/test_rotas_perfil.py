@@ -92,7 +92,10 @@ def test_guard_integrada_aplica_matriz_e_respostas_de_erro(
 
         for rota in PERFIS_POR_ROTA:
             resposta = cliente.get(rota, follow_redirects=False)
-            if perfil_pode_acessar(perfil, rota):
+            if rota in endpoints.ROTAS_PUBLICAS:
+                assert resposta.status_code == 200
+                assert resposta.text == f"pagina:{rota}"
+            elif perfil_pode_acessar(perfil, rota):
                 assert resposta.status_code == 200
                 assert resposta.text == f"pagina:{rota}"
             else:

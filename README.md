@@ -68,6 +68,12 @@ A idade é calculada na data atual; a classificação de idoso usa o parâmetro 
 
 O seed mantém seis pacientes fictícios: exemplos de idoso, gestante, criança e adulto sem prioridade, além de dois registros adicionais. Os CPFs são matematicamente válidos para desenvolvimento local; não há consulta a uma base oficial para confirmar se foram atribuídos. Cadastros e auditorias são voláteis, permanecem somente em memória e são reiniciados quando o processo termina. Não use dados pessoais reais.
 
+## Portal público do paciente
+
+O paciente pode acessar `/paciente` diretamente, sem login de funcionário. Informe o CPF e o Código do Atendimento mostrado pela recepção. Para atualizar a situação, use **Atualizar Situação**.
+
+O resultado é privado ao atendimento consultado: para atendimentos aguardando, mostra posição, risco, critérios, tempo aguardado e estimativa aproximada; para status em andamento, concluído ou cancelado, mostra a orientação correspondente. A consulta não lista outros pacientes da fila.
+
 ## Testes
 
 Com o ambiente virtual ativado:

@@ -208,3 +208,5 @@ class RegistroAuditoria:
     entidade_id: str
     criado_em: datetime
     detalhes: dict[str, str] = field(default_factory=dict)
+
+Auditoria = RegistroAuditoria

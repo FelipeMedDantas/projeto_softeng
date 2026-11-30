@@ -24,6 +24,14 @@ from app.dominio.modelos import (
 T = TypeVar("T")
 
 
+def normalizar_codigo_atendimento(codigo: str) -> str:
+    """Normaliza código público removendo espaços e caixa."""
+
+    if not isinstance(codigo, str):
+        return ""
+    return "-".join(codigo.strip().upper().split()).casefold()
+
+
 class RepositorioMemoria:
     """Coordena CRUD, configuração e reset com proteção contra concorrência."""
 
@@ -428,12 +436,21 @@ class RepositorioMemoria:
                 "motivo",
             }
             acoes_permitidas = {"atendimento_aberto", "atendimento_cancelado", "atendimento_atualizado"}
+        elif entidade == "ConsultaPaciente":
+            campos_permitidos = {"resultado", "status_consulta"}
+            acoes_permitidas = {"consulta_paciente_realizada", "consulta_paciente_tentada"}
         else:
             raise ValueError("A entidade da auditoria não é permitida.")
 
         if (
-            not isinstance(usuario_id, str)
-            or not usuario_id
+            (
+                entidade == "ConsultaPaciente"
+                and usuario_id is not None
+            )
+            or (
+                entidade != "ConsultaPaciente"
+                and (not isinstance(usuario_id, str) or not usuario_id)
+            )
             or acao not in acoes_permitidas
             or not entidade_id
             or not set(detalhes).issubset(campos_permitidos)
@@ -987,6 +1004,50 @@ class RepositorioMemoria:
                 registros[identificador] = anterior
                 raise
             return cast(Atendimento, deepcopy(cancelado))
+
+    @staticmethod
+    def normalizar_codigo_atendimento(codigo: str) -> str:
+        """Normaliza código público removendo espaços e caixa."""
+
+        if not isinstance(codigo, str):
+            return ""
+        return "-".join(codigo.strip().upper().split()).casefold()
+
+    def obter_atendimento_por_codigo(self, codigo: str) -> Atendimento | None:
+        """Localiza um atendimento por código normalizado sem retornar dados por compatibilidade."""
+
+        codigo_normalizado = normalizar_codigo_atendimento(codigo)
+        if not codigo_normalizado:
+            return None
+        with self._lock:
+            for registro in self._colecoes.get("atendimentos", {}).values():
+                if (
+                    isinstance(registro, Atendimento)
+                    and normalizar_codigo_atendimento(registro.id) == codigo_normalizado
+                ):
+                    return deepcopy(registro)
+            return None
+
+    def registrar_consulta_paciente(
+        self,
+        *,
+        atendimento_id: str | None,
+        realizada: bool,
+        agora: datetime,
+    ) -> RegistroAuditoria:
+        """Audita consulta pública sem CPF, código completo ou dados de terceiros."""
+
+        return self._registrar_evento_operacao(
+            usuario_id=None,
+            acao="consulta_paciente_realizada" if realizada else "consulta_paciente_tentada",
+            entidade="ConsultaPaciente",
+            entidade_id="consulta-publica",
+            detalhes={
+                "resultado": "encontrado" if realizada else "sem_correspondencia_segura",
+                "status_consulta": "validado" if realizada else "tentativa_segura",
+            },
+            agora=agora,
+        )
 
 
 _repositorio = RepositorioMemoria()

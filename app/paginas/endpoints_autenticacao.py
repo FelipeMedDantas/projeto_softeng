@@ -25,6 +25,7 @@ from app.servicos.autenticacao import autenticar, encerrar_sessao, validar_sessa
 NOME_COOKIE_SESSAO = "atendimento_sessao"
 ROTAS_PUBLICAS = {
     "/login",
+    "/paciente",
     "/403",
     "/404",
     "/favicon.ico",

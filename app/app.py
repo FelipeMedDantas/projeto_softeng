@@ -14,6 +14,7 @@ from app.paginas.perfis import (
 	acesso_negado,
 	nao_encontrada,
 )
+from app.paginas.paciente import paciente
 
 
 inicializar_repositorio()
@@ -35,21 +36,27 @@ app.add_page(
 	title="Entrar na equipe",
 	on_load=EstadoLogin.verificar_sessao,
 )
-for rota, (pagina, titulo) in PAGINAS_PROTEGIDAS.items():
+for rota, (pagina_registrada, titulo) in PAGINAS_PROTEGIDAS.items():
+	pagina_registrada = paciente if rota == "/paciente" else pagina_registrada
 	on_load = (
-		EstadoAdmin.verificar_sessao_admin
-		if rota == "/admin"
+		None
+		if rota == "/paciente"
 		else (
-			EstadoRecepcao.verificar_sessao_recepcao
-			if rota == "/recepcao"
-			else EstadoLayout.verificar_sessao
+			EstadoAdmin.verificar_sessao_admin
+			if rota == "/admin"
+			else (
+				EstadoRecepcao.verificar_sessao_recepcao
+				if rota == "/recepcao"
+				else EstadoLayout.verificar_sessao
+			)
 		)
 	)
 	app.add_page(
-		pagina,
+		pagina_registrada,
 		route=rota,
 		title=titulo,
 		on_load=on_load,
 	)
 app.add_page(acesso_negado, route="/403", title="Acesso negado")
 app.add_page(nao_encontrada, route="/404", title="Página não encontrada")
+app.add_page(paciente, route="/paciente", title="Portal do Paciente")

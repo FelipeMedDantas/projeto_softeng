@@ -56,6 +56,10 @@ def test_todas_as_rotas_protegidas_registram_guarda_no_on_load(rota: str) -> Non
         if f"/{pagina.route.lstrip('/')}" == rota
     )
 
+    if rota == "/paciente":
+        assert pagina.on_load is None
+        return
+
     assert pagina.on_load is not None
     nome_guardia = {
         "/admin": "verificar_sessao_admin",

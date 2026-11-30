@@ -5,6 +5,7 @@ import reflex as rx
 from app.componentes.layout import layout_base
 from app.paginas.admin import admin
 from app.paginas.recepcao import recepcao
+from app.paginas.paciente import paciente
 
 
 def _pagina_protegida(titulo: str, descricao: str) -> rx.Component:
@@ -23,7 +24,7 @@ def medico() -> rx.Component:
     return _pagina_protegida("Atendimentos", "Área médica do sistema.")
 
 
-def paciente() -> rx.Component:
+def paciente_publico() -> rx.Component:
     return _pagina_protegida("Meu atendimento", "Área do paciente.")
 
 

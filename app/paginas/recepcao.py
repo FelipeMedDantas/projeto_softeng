@@ -333,7 +333,7 @@ class EstadoPacientes(EstadoLayout):
         if usuario is None:
             return rx.redirect("/403")
         try:
-            abrir_atendimento(
+            atendimento_aberto = abrir_atendimento(
                 self.atendimento_paciente_id,
                 self.atendimento_sintomas_ids,
                 usuario,
@@ -345,7 +345,7 @@ class EstadoPacientes(EstadoLayout):
             return None
         self._limpar_formulario_atendimento()
         self._carregar_atendimentos(usuario)
-        self.mensagem_atendimento_sucesso = "Atendimento aberto."
+        self.mensagem_atendimento_sucesso = f"Atendimento aberto. Código: {atendimento_aberto.id}"
         self.mensagem_atendimento_erro = ""
         return None
 
@@ -734,6 +734,7 @@ def _linha_fila_atendimento(
                 background_color="#E5E7EB",
                 border="1px solid #6B7280",
             ),
+            rx.text("Código do Atendimento: ", item["id"], color="#111827", font_weight="500"),
             align_items="start",
             spacing="2",
             min_width="0",
