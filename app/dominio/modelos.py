@@ -1,7 +1,7 @@
 """Modelos tipados do domínio do atendimento."""
 
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from enum import Enum
 
 
@@ -34,6 +34,7 @@ class StatusAtendimento(str, Enum):
 
     AGUARDANDO = "aguardando"
     EM_ATENDIMENTO = "em_atendimento"
+    CONCLUIDO = "concluido"
     FINALIZADO = "finalizado"
     CANCELADO = "cancelado"
     NAO_COMPARECEU = "nao_compareceu"
@@ -118,10 +119,82 @@ class Atendimento:
 
     id: str
     paciente_id: str
-    criado_em: datetime
+    criado_em: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     sintomas_ids: list[str] = field(default_factory=list)
     status: StatusAtendimento = StatusAtendimento.AGUARDANDO
     pontuacao: int | None = None
+    observacoes: str = ""
+    data_hora_chegada: datetime | None = None
+    data_hora_inicio: datetime | None = None
+    data_hora_fim: datetime | None = None
+    usuario_abertura_id: str = ""
+    pontuacao_total: int | None = None
+    classificacao_risco: str = ""
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.id, str) or not self.id:
+            raise ValueError("O atendimento precisa de um identificador válido.")
+        if not isinstance(self.paciente_id, str) or not self.paciente_id:
+            raise ValueError("O atendimento precisa informar o paciente.")
+
+        if isinstance(self.status, str):
+            try:
+                self.status = StatusAtendimento(self.status)
+            except ValueError:
+                raise ValueError("O status do atendimento não é válido.") from None
+        elif not isinstance(self.status, StatusAtendimento):
+            raise ValueError("O status do atendimento não é válido.")
+
+        if not isinstance(self.sintomas_ids, list):
+            raise ValueError("Os sintomas do atendimento devem ser uma lista.")
+        if not all(isinstance(sintoma_id, str) and sintoma_id for sintoma_id in self.sintomas_ids):
+            raise ValueError("Cada sintoma do atendimento precisa de um identificador válido.")
+        if not isinstance(self.observacoes, str):
+            raise ValueError("As observações devem ser textuais.")
+        self.observacoes = self.observacoes.strip()
+
+        if self.data_hora_chegada is None:
+            self.data_hora_chegada = self.criado_em
+        elif not isinstance(self.data_hora_chegada, datetime):
+            raise ValueError("O horário de chegada não é válido.")
+        else:
+            self.criado_em = self.data_hora_chegada
+
+        if not isinstance(self.criado_em, datetime):
+            raise ValueError("O horário de chegada não é válido.")
+
+        if self.data_hora_inicio is not None and not isinstance(self.data_hora_inicio, datetime):
+            raise ValueError("O horário de início não é válido.")
+        if self.data_hora_fim is not None and not isinstance(self.data_hora_fim, datetime):
+            raise ValueError("O horário de fim não é válido.")
+
+        if not isinstance(self.usuario_abertura_id, str):
+            raise ValueError("O usuário de abertura não é válido.")
+
+        if self.pontuacao is not None:
+            if (
+                not isinstance(self.pontuacao, int)
+                or isinstance(self.pontuacao, bool)
+                or not 1 <= self.pontuacao <= 10
+            ):
+                raise ValueError("A pontuação do atendimento deve estar entre 1 e 10.")
+        if self.pontuacao_total is not None:
+            if (
+                not isinstance(self.pontuacao_total, int)
+                or isinstance(self.pontuacao_total, bool)
+                or not 1 <= self.pontuacao_total <= 10
+            ):
+                raise ValueError("A pontuação total deve estar entre 1 e 10.")
+            if self.pontuacao is None:
+                self.pontuacao = self.pontuacao_total
+        elif self.pontuacao is not None:
+            pass
+
+        if self.classificacao_risco:
+            classificacao = str(self.classificacao_risco).upper()
+            if classificacao not in {"ALTA", "MEDIA", "BAIXA"}:
+                raise ValueError("A classificação de risco não é válida.")
+            self.classificacao_risco = classificacao
 
 
 @dataclass

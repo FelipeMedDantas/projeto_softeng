@@ -1,18 +1,26 @@
-input[name="email"],
-input[name="senha"] {
+input,
+textarea {
   background-color: #FFFFFF !important;
   color: #111827 !important;
-  border: 1px solid #9CA3AF !important;
+  border: 1px solid #6B7280 !important;
 }
 
-input[name="email"]::placeholder,
-input[name="senha"]::placeholder {
-  color: #6B7280 !important;
+input::placeholder,
+textarea::placeholder {
+  color: #4B5563 !important;
   opacity: 1 !important;
 }
 
-input[name="consulta"]::placeholder {
-  color: #6B7280 !important;
+input[name="email"],
+input[name="senha"] {
+  border: 1px solid #6B7280 !important;
+}
+
+input[name="email"]::placeholder,
+input[name="senha"]::placeholder,
+input[name="consulta"]::placeholder,
+textarea::placeholder {
+  color: #4B5563 !important;
   opacity: 1 !important;
 }
 

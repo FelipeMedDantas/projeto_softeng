@@ -1,9 +1,9 @@
 """Carga idempotente de exemplos fictícios para desenvolvimento."""
 
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
-from app.dominio.modelos import Paciente, PerfilUsuario, Sintoma, Usuario
+from app.dominio.modelos import Atendimento, Paciente, PerfilUsuario, Sintoma, StatusAtendimento, Usuario
 from app.servicos.autenticacao import criar_hash_senha
 
 if TYPE_CHECKING:
@@ -94,3 +94,27 @@ def carregar_seed(repositorio: "RepositorioMemoria | None" = None) -> None:
         )
         if repositorio.obter("pacientes", paciente.id) is None:
             repositorio.criar_paciente(paciente)
+
+    agora_seed = datetime.now(timezone.utc)
+    dados_atendimentos = (
+        ("atendimento-01", "paciente-01", ["sintoma-01", "sintoma-08"], 8, "ALTA", timedelta(minutes=75)),
+        ("atendimento-02", "paciente-02", ["sintoma-02", "sintoma-05"], 6, "MEDIA", timedelta(minutes=45)),
+        ("atendimento-03", "paciente-03", ["sintoma-03"], 3, "BAIXA", timedelta(minutes=15)),
+    )
+    for identificador, paciente_id, sintomas_ids, pontuacao, classificacao, espera in dados_atendimentos:
+        if repositorio.obter("atendimentos", identificador) is None:
+            chegada = agora_seed - espera
+            repositorio.criar_atendimento(
+                Atendimento(
+                    id=identificador,
+                    paciente_id=paciente_id,
+                    criado_em=chegada,
+                    data_hora_chegada=chegada,
+                    sintomas_ids=sintomas_ids,
+                    observacoes="Atendimento fictício de demonstração.",
+                    status=StatusAtendimento.AGUARDANDO,
+                    usuario_abertura_id="usuario-recepcao",
+                    pontuacao_total=pontuacao,
+                    classificacao_risco=classificacao,
+                )
+            )

@@ -9,6 +9,11 @@ from app.componentes.layout import EstadoLayout, layout_base
 from app.dominio.cpf import formatar_cpf
 from app.dominio.modelos import Paciente, PerfilUsuario, Usuario
 from app.dominio.pacientes import calcular_idade, classificar_prioridades_etarias
+from app.servicos.atendimentos import (
+    abrir_atendimento,
+    cancelar_atendimento,
+    listar_fila_ordenada,
+)
 from app.servicos.pacientes import (
     atualizar_paciente,
     buscar_pacientes,
@@ -16,6 +21,7 @@ from app.servicos.pacientes import (
     consultar_paciente_por_id,
 )
 from app.servicos.parametros_servico import ler_parametros_servico
+from app.servicos.sintomas import listar_sintomas
 
 
 def _representar_paciente(paciente: Paciente) -> dict[str, str]:
@@ -53,9 +59,32 @@ class EstadoPacientes(EstadoLayout):
     mensagem_paciente_sucesso: str = ""
     mensagem_paciente_erro: str = ""
 
+    atendimento_paciente_id: str = ""
+    atendimento_sintomas_ids: list[str] = []
+    atendimento_observacoes: str = ""
+    atendimento_motivo_cancelamento: str = ""
+    atendimento_cancelamento_id: str = ""
+    sintomas_ativos: list[dict[str, str]] = []
+    fila_atendimentos: list[dict[str, str]] = []
+    mensagem_atendimento_sucesso: str = ""
+    mensagem_atendimento_erro: str = ""
+
     @rx.var
     def pacientes_vazios(self) -> bool:
         return not self.pacientes
+
+    @rx.var
+    def fila_vazia(self) -> bool:
+        return not self.fila_atendimentos
+
+    @rx.var
+    def paciente_selecionado_nome(self) -> str:
+        if not self.atendimento_paciente_id:
+            return ""
+        for paciente in self.pacientes:
+            if paciente["id"] == self.atendimento_paciente_id:
+                return paciente["nome"]
+        return ""
 
     def _usuario_da_rota(
         self,
@@ -80,6 +109,29 @@ class EstadoPacientes(EstadoLayout):
             self.busca_pacientes,
         )
         self.pacientes = [_representar_paciente(paciente) for paciente in encontrados]
+        self._carregar_atendimentos(usuario)
+
+    def _carregar_atendimentos(self, usuario: Usuario) -> None:
+        """Atualiza sintomas ativos e fila sem armazenar dados fora do repositório."""
+
+        self.sintomas_ativos = [
+            {"id": sintoma.id, "nome": sintoma.nome, "gravidade": str(sintoma.gravidade)}
+            for sintoma in listar_sintomas(usuario)
+        ]
+        self.fila_atendimentos = []
+        for item in listar_fila_ordenada():
+            self.fila_atendimentos.append(
+                {
+                    "posicao": str(item.posicao),
+                    "id": item.atendimento.id,
+                    "nome": item.paciente.nome,
+                    "risco": item.classificacao_risco,
+                    "pontuacao": str(item.pontuacao_total),
+                    "criterios": ", ".join(item.criterios_legais) or "Sem prioridade legal",
+                    "minutos": str(item.minutos_espera),
+                    "sintomas": ", ".join(sintoma.nome for sintoma in item.sintomas),
+                }
+            )
 
     def _limpar_formulario_paciente(self) -> None:
         self.paciente_id_edicao = ""
@@ -90,6 +142,11 @@ class EstadoPacientes(EstadoLayout):
         self.paciente_gestante = False
         self.paciente_pcd = False
         self.paciente_lactante_ou_colo = False
+
+    def _limpar_formulario_atendimento(self) -> None:
+        self.atendimento_paciente_id = ""
+        self.atendimento_sintomas_ids = []
+        self.atendimento_observacoes = ""
 
     @rx.event
     def definir_busca_pacientes(self, valor: str) -> None:
@@ -124,6 +181,27 @@ class EstadoPacientes(EstadoLayout):
         self.paciente_lactante_ou_colo = valor
 
     @rx.event
+    def definir_atendimento_paciente_id(self, identificador: str) -> None:
+        self.atendimento_paciente_id = identificador
+
+    @rx.event
+    def alternar_sintoma_atendimento(self, sintoma_id: str, marcado: bool) -> None:
+        selecionados = set(self.atendimento_sintomas_ids)
+        if marcado:
+            selecionados.add(sintoma_id)
+        else:
+            selecionados.discard(sintoma_id)
+        self.atendimento_sintomas_ids = list(selecionados)
+
+    @rx.event
+    def definir_atendimento_observacoes(self, valor: str) -> None:
+        self.atendimento_observacoes = valor
+
+    @rx.event
+    def definir_motivo_cancelamento(self, valor: str) -> None:
+        self.atendimento_motivo_cancelamento = valor
+
+    @rx.event
     def verificar_sessao_recepcao(self) -> rx.event.EventSpec | None:
         usuario, redirecionamento = self._usuario_da_rota()
         if redirecionamento is not None:
@@ -131,6 +209,7 @@ class EstadoPacientes(EstadoLayout):
         if usuario is None or usuario.perfil is not PerfilUsuario.RECEPCAO:
             return rx.redirect("/403")
         self._carregar_pacientes(usuario)
+        self._carregar_atendimentos(usuario)
         return None
 
     @rx.event
@@ -239,6 +318,64 @@ class EstadoPacientes(EstadoLayout):
         self.mensagem_paciente_erro = ""
         return None
 
+    @rx.event
+    def solicitar_cancelamento_atendimento(self, atendimento_id: str) -> None:
+        self.atendimento_cancelamento_id = atendimento_id
+        self.atendimento_motivo_cancelamento = ""
+        self.mensagem_atendimento_erro = ""
+        self.mensagem_atendimento_sucesso = ""
+
+    @rx.event
+    def abrir_atendimento_fila(self) -> rx.event.EventSpec | None:
+        usuario, redirecionamento = self._usuario_da_rota()
+        if redirecionamento is not None:
+            return redirecionamento
+        if usuario is None:
+            return rx.redirect("/403")
+        try:
+            abrir_atendimento(
+                self.atendimento_paciente_id,
+                self.atendimento_sintomas_ids,
+                usuario,
+                observacoes=self.atendimento_observacoes,
+            )
+        except (ValueError, PermissionError) as erro:
+            self.mensagem_atendimento_erro = str(erro)
+            self.mensagem_atendimento_sucesso = ""
+            return None
+        self._limpar_formulario_atendimento()
+        self._carregar_atendimentos(usuario)
+        self.mensagem_atendimento_sucesso = "Atendimento aberto."
+        self.mensagem_atendimento_erro = ""
+        return None
+
+    @rx.event
+    def confirmar_cancelamento_atendimento(self) -> rx.event.EventSpec | None:
+        usuario, redirecionamento = self._usuario_da_rota()
+        if redirecionamento is not None:
+            return redirecionamento
+        if usuario is None:
+            return rx.redirect("/403")
+        if not self.atendimento_cancelamento_id:
+            self.mensagem_atendimento_erro = "Selecione um atendimento para cancelar."
+            return None
+        try:
+            cancelar_atendimento(
+                self.atendimento_cancelamento_id,
+                self.atendimento_motivo_cancelamento,
+                usuario,
+            )
+        except (ValueError, PermissionError) as erro:
+            self.mensagem_atendimento_erro = str(erro)
+            self.mensagem_atendimento_sucesso = ""
+            return None
+        self.atendimento_cancelamento_id = ""
+        self.atendimento_motivo_cancelamento = ""
+        self._carregar_atendimentos(usuario)
+        self.mensagem_atendimento_sucesso = "Atendimento cancelado."
+        self.mensagem_atendimento_erro = ""
+        return None
+
 
 class EstadoRecepcao(EstadoPacientes):
     """Estado exclusivo da página de recepção."""
@@ -272,6 +409,7 @@ def _campo_paciente(
             color="#111827",
             border="1px solid #6B7280",
             border_radius="4px",
+            _placeholder={"color": "#4B5563", "opacity": 1},
             _focus={"outline": "2px solid #166534", "outline_offset": "2px"},
             width="100%",
             min_width="0",
@@ -435,7 +573,7 @@ def gestao_pacientes(estado: type[EstadoPacientes]) -> rx.Component:
                 color="#111827",
                 border="1px solid #6B7280",
                 border_radius="4px",
-                _placeholder={"color": "#6B7280", "opacity": 1},
+                _placeholder={"color": "#4B5563", "opacity": 1},
                 _focus={"outline": "2px solid #166534", "outline_offset": "2px"},
                 width="100%",
                 min_width="0",
@@ -465,8 +603,182 @@ def gestao_pacientes(estado: type[EstadoPacientes]) -> rx.Component:
                 width="100%",
             ),
         ),
+        rx.box(width="100%", border_bottom="1px solid #D1D5DB", margin_y="8px"),
+        rx.heading("Abrir Atendimento", color="#183B32", size="4"),
+        rx.text("Selecione o paciente:", color="#111827", font_weight="500"),
+        rx.flex(
+            rx.foreach(
+                estado.pacientes,
+                lambda paciente: rx.cond(
+                    estado.atendimento_paciente_id == paciente["id"],
+                    rx.button(
+                        "✓ " + paciente["nome"],
+                        type="button",
+                        variant="solid",
+                        color="#FFFFFF",
+                        font_weight="bold",
+                        border="2px solid #1E40AF",
+                        background_color="#1D4ED8",
+                        on_click=estado.definir_atendimento_paciente_id(paciente["id"]),
+                    ),
+                    rx.button(
+                        paciente["nome"],
+                        type="button",
+                        variant="outline",
+                        color="#111827",
+                        border="1px solid #6B7280",
+                        background_color="#FFFFFF",
+                        on_click=estado.definir_atendimento_paciente_id(paciente["id"]),
+                    ),
+                ),
+            ),
+            flex_wrap="wrap",
+            gap="8px",
+            width="100%",
+        ),
+        rx.cond(
+            estado.paciente_selecionado_nome != "",
+            rx.text(
+                "Paciente selecionado: ",
+                estado.paciente_selecionado_nome,
+                color="#111827",
+                font_weight="500",
+            ),
+            rx.text("Nenhum paciente selecionado", color="#4B5563"),
+        ),
+        rx.text("Selecione sintomas ativos:", color="#111827", font_weight="500"),
+        rx.flex(
+            rx.foreach(
+                estado.sintomas_ativos,
+                lambda sintoma: rx.checkbox(
+                    sintoma["nome"],
+                    on_change=estado.alternar_sintoma_atendimento(sintoma["id"]),
+                    high_contrast=True,
+                ),
+            ),
+            flex_wrap="wrap",
+            gap="12px 20px",
+            width="100%",
+        ),
+        rx.box(
+            rx.text("Observações (opcional)", color="#111827", font_weight="500", margin_bottom="6px"),
+            rx.text_area(
+                id="observacoes-atendimento",
+                value=estado.atendimento_observacoes,
+                on_change=estado.definir_atendimento_observacoes,
+                background_color="#FFFFFF",
+                color="#111827",
+                border="1px solid #6B7280",
+                placeholder="Observações sobre o atendimento",
+                _placeholder={"color": "#4B5563", "opacity": 1},
+                width="100%",
+            ),
+            width="100%",
+        ),
+        rx.cond(
+            estado.mensagem_atendimento_erro != "",
+            rx.text(estado.mensagem_atendimento_erro, color="#991B1B", role="alert"),
+            rx.fragment(),
+        ),
+        rx.cond(
+            estado.mensagem_atendimento_sucesso != "",
+            rx.text(estado.mensagem_atendimento_sucesso, color="#166534", role="status"),
+            rx.fragment(),
+        ),
+        rx.button(
+            "Abrir Atendimento",
+            type="button",
+            on_click=estado.abrir_atendimento_fila,
+        ),
+        rx.box(width="100%", border_bottom="1px solid #D1D5DB", margin_y="8px"),
+        rx.heading("Fila de Espera Ordenada", color="#183B32", size="4"),
+        rx.cond(
+            estado.fila_vazia,
+            rx.text("Nenhum atendimento aguardando.", color="#4B5563"),
+            rx.vstack(
+                rx.foreach(
+                    estado.fila_atendimentos,
+                    lambda item: _linha_fila_atendimento(item, estado),
+                ),
+                align_items="stretch",
+                spacing="0",
+                width="100%",
+            ),
+        ),
         align_items="stretch",
         spacing="4",
+        width="100%",
+    )
+
+
+def _linha_fila_atendimento(
+    item: rx.Var[dict[str, str]],
+    estado: type[EstadoPacientes],
+) -> rx.Component:
+    return rx.flex(
+        rx.vstack(
+            rx.text(" " + item["posicao"] + "º", color="#111827", font_weight="700"),
+            rx.text(item["nome"], color="#111827", font_weight="600"),
+            rx.text(
+                "Sintomas: ", item["sintomas"],
+                color="#4B5563",
+            ),
+            rx.text(
+                "Espera: ", item["minutos"], " min · Pontos: ", item["pontuacao"],
+                color="#374151",
+            ),
+            rx.text("Critérios: ", item["criterios"], color="#4B5563"),
+            rx.badge(
+                item["risco"],
+                color="#111827",
+                background_color="#E5E7EB",
+                border="1px solid #6B7280",
+            ),
+            align_items="start",
+            spacing="2",
+            min_width="0",
+            flex="1",
+        ),
+        rx.flex(
+            rx.input(
+                id="motivo-cancelamento",
+                placeholder="Motivo do cancelamento",
+                _placeholder={"color": "#4B5563", "opacity": 1},
+                value=estado.atendimento_motivo_cancelamento,
+                on_change=estado.definir_motivo_cancelamento,
+                background_color="#FFFFFF",
+                color="#111827",
+                border="1px solid #6B7280",
+                width="220px",
+                min_width="0",
+            ),
+            rx.button(
+                "Cancelar",
+                type="button",
+                variant="outline",
+                color="#991B1B",
+                border="1px solid #991B1B",
+                background_color="#FFFFFF",
+                on_click=estado.solicitar_cancelamento_atendimento(item["id"]),
+            ),
+            rx.button(
+                "Confirmar cancelamento",
+                type="button",
+                variant="outline",
+                color="#991B1B",
+                border="1px solid #991B1B",
+                background_color="#FFFFFF",
+                on_click=estado.confirmar_cancelamento_atendimento,
+            ),
+            flex_wrap="wrap",
+            gap="8px",
+        ),
+        align="center",
+        justify="between",
+        flex_wrap="wrap",
+        gap="12px",
+        border_bottom="1px solid #D1D5DB",
+        padding_y="12px",
         width="100%",
     )
 

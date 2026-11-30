@@ -10,10 +10,12 @@ from uuid import uuid4
 
 from app.dominio.cpf import sanitizar_cpf, validar_cpf
 from app.dominio.modelos import (
+    Atendimento,
     Paciente,
     RegistroAuditoria,
     SessaoAutenticada,
     Sintoma,
+    StatusAtendimento,
     TentativaLogin,
     normalizar_nome_sintoma,
 )
@@ -418,6 +420,14 @@ class RepositorioMemoria:
                 "lactante_ou_colo",
             }
             acoes_permitidas = {"paciente_criado", "paciente_atualizado"}
+        elif entidade == "Atendimento":
+            campos_permitidos = {
+                "status",
+                "pontuacao_total",
+                "classificacao_risco",
+                "motivo",
+            }
+            acoes_permitidas = {"atendimento_aberto", "atendimento_cancelado", "atendimento_atualizado"}
         else:
             raise ValueError("A entidade da auditoria não é permitida.")
 
@@ -780,6 +790,203 @@ class RepositorioMemoria:
             from app.dados.seed import carregar_seed
 
             carregar_seed(self)
+
+    def listar_atendimentos(self) -> list[Atendimento]:
+        """Lista cópias dos atendimentos armazenados."""
+
+        with self._lock:
+            atendimentos = [
+                registro
+                for registro in self._colecoes.get("atendimentos", {}).values()
+                if isinstance(registro, Atendimento)
+            ]
+            return cast(list[Atendimento], deepcopy(atendimentos))
+
+    def obter_atendimento(self, identificador: str) -> Atendimento | None:
+        """Obtém uma cópia de um atendimento pelo identificador."""
+
+        with self._lock:
+            atendimento = self._colecoes.get("atendimentos", {}).get(identificador)
+            return deepcopy(atendimento) if isinstance(atendimento, Atendimento) else None
+
+    def listar_atendimentos_ativos_do_paciente(self, paciente_id: str) -> list[Atendimento]:
+        """Lista atendimentos ativos de um paciente sem expor referências mutáveis."""
+
+        with self._lock:
+            ativos = []
+            for registro in self._colecoes.get("atendimentos", {}).values():
+                if (
+                    isinstance(registro, Atendimento)
+                    and registro.paciente_id == paciente_id
+                    and registro.status in {
+                        StatusAtendimento.AGUARDANDO,
+                        StatusAtendimento.EM_ATENDIMENTO,
+                    }
+                ):
+                    ativos.append(registro)
+            return cast(list[Atendimento], deepcopy(ativos))
+
+    def criar_atendimento(self, atendimento: Atendimento) -> Atendimento:
+        """Cria um atendimento validando id e duplicidade ativa sob o mesmo lock."""
+
+        if not isinstance(atendimento, Atendimento):
+            raise ValueError("O atendimento informado não é válido.")
+
+        with self._lock:
+            registros = self._colecoes.setdefault("atendimentos", {})
+            if atendimento.id in registros:
+                raise ValueError(f"Já existe um atendimento com o identificador {atendimento.id}.")
+            for registro in registros.values():
+                if (
+                    isinstance(registro, Atendimento)
+                    and registro.paciente_id == atendimento.paciente_id
+                    and registro.status in {
+                        StatusAtendimento.AGUARDANDO,
+                        StatusAtendimento.EM_ATENDIMENTO,
+                    }
+                ):
+                    raise ValueError("O paciente já possui um atendimento ativo.")
+            registros[atendimento.id] = deepcopy(atendimento)
+            return cast(Atendimento, deepcopy(registros[atendimento.id]))
+
+    def atualizar_atendimento(self, atendimento: Atendimento) -> Atendimento:
+        """Atualiza um atendimento existente preservando seu identificador."""
+
+        if not isinstance(atendimento, Atendimento):
+            raise ValueError("O atendimento informado não é válido.")
+
+        with self._lock:
+            registros = self._colecoes.get("atendimentos", {})
+            if atendimento.id not in registros:
+                raise ValueError("O atendimento informado não existe.")
+            registros[atendimento.id] = deepcopy(atendimento)
+            return cast(Atendimento, deepcopy(registros[atendimento.id]))
+
+    def criar_atendimento_auditado(
+        self,
+        atendimento: Atendimento,
+        *,
+        usuario_id: str,
+        agora: datetime,
+        capacidade_fila: int | None = None,
+    ) -> Atendimento:
+        """Cria e audita um atendimento de forma transacional sob o lock."""
+
+        with self._lock:
+            if capacidade_fila is not None:
+                if not isinstance(capacidade_fila, int) or isinstance(capacidade_fila, bool) or capacidade_fila < 1:
+                    raise ValueError("A capacidade da fila deve ser válida.")
+                ativos = sum(
+                    1
+                    for registro in self._colecoes.get("atendimentos", {}).values()
+                    if isinstance(registro, Atendimento)
+                    and registro.status in {
+                        StatusAtendimento.AGUARDANDO,
+                        StatusAtendimento.EM_ATENDIMENTO,
+                    }
+                )
+                if ativos >= capacidade_fila:
+                    raise ValueError("A capacidade da fila foi atingida.")
+            criado = self.criar_atendimento(atendimento)
+            detalhes = {
+                "status": self._texto_auditoria(criado.status),
+                "pontuacao_total": self._texto_auditoria(criado.pontuacao_total),
+                "classificacao_risco": self._texto_auditoria(criado.classificacao_risco),
+            }
+            try:
+                self._registrar_evento_operacao(
+                    usuario_id=usuario_id,
+                    acao="atendimento_aberto",
+                    entidade="Atendimento",
+                    entidade_id=criado.id,
+                    detalhes=detalhes,
+                    agora=agora,
+                )
+            except Exception:
+                self._colecoes["atendimentos"].pop(criado.id, None)
+                raise
+            return criado
+
+    def atualizar_atendimento_auditado(
+        self,
+        atendimento: Atendimento,
+        *,
+        usuario_id: str,
+        agora: datetime,
+    ) -> Atendimento:
+        """Atualiza e audita somente os campos alterados de um atendimento."""
+
+        with self._lock:
+            anterior = self._colecoes.get("atendimentos", {}).get(atendimento.id)
+            if not isinstance(anterior, Atendimento):
+                raise ValueError("O atendimento informado não existe.")
+            anterior = deepcopy(anterior)
+            detalhes = {
+                campo: self._texto_auditoria(getattr(atendimento, campo))
+                for campo in ("status", "pontuacao_total", "classificacao_risco")
+                if getattr(anterior, campo) != getattr(atendimento, campo)
+            }
+            if not detalhes:
+                return anterior
+
+            atualizado = self.atualizar_atendimento(atendimento)
+            try:
+                self._registrar_evento_operacao(
+                    usuario_id=usuario_id,
+                    acao="atendimento_atualizado",
+                    entidade="Atendimento",
+                    entidade_id=atualizado.id,
+                    detalhes=detalhes,
+                    agora=agora,
+                )
+            except Exception:
+                self._colecoes["atendimentos"][anterior.id] = deepcopy(anterior)
+                raise
+            return atualizado
+
+    def cancelar_atendimento_auditado(
+        self,
+        identificador: str,
+        *,
+        motivo: str,
+        usuario_id: str,
+        agora: datetime,
+    ) -> Atendimento:
+        """Cancela atendimento aguardando e audita a operação atomicamente."""
+
+        motivo_normalizado = " ".join(motivo.split()) if isinstance(motivo, str) else ""
+        if not motivo_normalizado:
+            raise ValueError("Informe o motivo do cancelamento.")
+
+        with self._lock:
+            atual = self._colecoes.get("atendimentos", {}).get(identificador)
+            if not isinstance(atual, Atendimento):
+                raise ValueError("O atendimento informado não existe.")
+            if atual.status is not StatusAtendimento.AGUARDANDO:
+                raise ValueError("Somente atendimentos AGUARDANDO podem ser cancelados.")
+
+            anterior = deepcopy(atual)
+            cancelado = deepcopy(atual)
+            cancelado.status = StatusAtendimento.CANCELADO
+            cancelado.data_hora_fim = agora
+            cancelado.observacoes = (
+                f"{cancelado.observacoes}\nCancelamento: {motivo_normalizado}".strip()
+            )
+            registros = self._colecoes.setdefault("atendimentos", {})
+            registros[identificador] = deepcopy(cancelado)
+            try:
+                self._registrar_evento_operacao(
+                    usuario_id=usuario_id,
+                    acao="atendimento_cancelado",
+                    entidade="Atendimento",
+                    entidade_id=identificador,
+                    detalhes={"status": "cancelado", "motivo": motivo_normalizado},
+                    agora=agora,
+                )
+            except Exception:
+                registros[identificador] = anterior
+                raise
+            return cast(Atendimento, deepcopy(cancelado))
 
 
 _repositorio = RepositorioMemoria()

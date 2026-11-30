@@ -73,6 +73,7 @@ def test_dominio_expoe_perfis_e_status_estaveis() -> None:
         "em_atendimento",
         "finalizado",
         "cancelado",
+        "concluido",
         "nao_compareceu",
     }
 
