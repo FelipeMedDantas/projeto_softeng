@@ -33,6 +33,9 @@ class ParametrosPrioridade:
     exigir_motivo_rebaixamento: bool = True
 
 
+ParametrosPriorizacao = ParametrosPrioridade
+
+
 PARAMETROS_PADRAO = ParametrosPrioridade()
 CHAVE_PARAMETROS = "parametros_prioridade"
 _TipoValor = TypeVar("_TipoValor")

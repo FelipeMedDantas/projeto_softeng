@@ -3,6 +3,7 @@
 import reflex as rx
 
 from app.dominio.parametros import ParametrosPrioridade, ler_parametros
+from app.dominio.priorizacao import classificar_risco
 
 
 CORES_FAIXA = {
@@ -18,15 +19,8 @@ def classificar_faixa(
 ) -> str:
     """Classifica uma pontuação de 1 a 10 usando os limites configurados."""
 
-    if not 1 <= pontuacao <= 10:
-        raise ValueError("A pontuação deve estar entre 1 e 10.")
-
     configuracao = parametros or ler_parametros()
-    if pontuacao >= configuracao.limite_alta:
-        return "alta"
-    if pontuacao >= configuracao.limite_media:
-        return "media"
-    return "baixa"
+    return classificar_risco(pontuacao, configuracao).value.lower()
 
 
 def faixa_cor(pontuacao: int) -> rx.Component:
